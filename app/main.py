@@ -1,6 +1,11 @@
 
 from contextlib import asynccontextmanager
 
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+
+from app.core.limiter import limiter
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -24,9 +29,15 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title=settings.APP_NAME,
-    description="University Room Booking System API",
+    description="Presidency University Room Booking API",
     version="1.0.0",
     lifespan=lifespan,
+)
+
+app.state.limiter = limiter
+app.add_exception_handler(
+    RateLimitExceeded,
+    _rate_limit_exceeded_handler,
 )
 
 
@@ -52,7 +63,7 @@ app.include_router(bookings.router)
 @app.get("/")
 def home():
     return {
-        "message": "University Room Booking System API is running",
+        "message": "Presidency University Room Booking API is running",
         "status": "success",
     }
 

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.models.user import User
 from app.core.security import hash_password, create_access_token
-
+from app.core.limiter import limiter
 
 def create_test_user(db, email="user@example.com", role="user"):
     user = User(
@@ -366,3 +366,30 @@ def test_booking_rejects_past_time(client, db):
     )
 
     assert response.status_code == 422
+
+def test_login_rate_limit(client, db):
+    user = create_test_user(db)
+
+    limiter.reset()
+
+    for _ in range(5):
+        response = client.post(
+            "/auth/login",
+            data={
+                "username": user.email,
+                "password": "WrongPassword123!",
+            },
+        )
+        assert response.status_code == 401
+
+    response = client.post(
+        "/auth/login",
+        data={
+            "username": user.email,
+            "password": "WrongPassword123!",
+        },
+    )
+
+    assert response.status_code == 429
+
+    limiter.reset()
