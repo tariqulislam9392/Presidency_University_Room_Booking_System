@@ -345,3 +345,24 @@ def test_user_can_cancel_own_booking(client, db):
 
     assert response.status_code == 200
     assert response.json()["status"] == "cancelled"
+
+
+def test_booking_rejects_past_time(client, db):
+    user = create_test_user(db)
+    headers = get_auth_headers(user)
+
+    past_start = datetime.now(timezone.utc) - timedelta(days=1)
+    past_end = past_start + timedelta(hours=1)
+
+    response = client.post(
+        "/bookings/",
+        headers=headers,
+        json={
+            "room_id": 1,
+            "start_time": past_start.isoformat(),
+            "end_time": past_end.isoformat(),
+            "purpose": "Past booking test",
+        },
+    )
+
+    assert response.status_code == 422

@@ -1,5 +1,5 @@
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -20,6 +20,9 @@ class BookingCreate(BaseModel):
     def validate_booking_time(self):
         if self.start_time.tzinfo is None or self.end_time.tzinfo is None:
             raise ValueError("Booking times must include a timezone")
+
+        if self.start_time <= datetime.now(timezone.utc):
+            raise ValueError("Start time must be in the future")
 
         if self.start_time >= self.end_time:
             raise ValueError("End time must be after start time")
