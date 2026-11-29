@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
+from app.models.booking import Booking
 from app.core.dependencies import get_db, get_current_admin
 from app.models.room import Room
 from app.models.user import User
@@ -112,3 +113,42 @@ def update_room(
         )
 
     return room
+
+
+@router.get("/{room_id}/booked-times")
+def get_room_booked_times(
+    room_id: int,
+    db: Session = Depends(get_db),
+):
+    room = db.query(Room).filter(Room.id == room_id).first()
+
+    if room is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Room not found",
+        )
+
+    bookings = (
+        db.query(Booking)
+        .filter(
+            Booking.room_id == room_id,
+            Booking.status.in_(["pending", "approved"]),
+        )
+        .order_by(Booking.start_time.asc())
+        .all()
+    )
+
+    return {
+        "room_id": room.id,
+        "room_name": room.name,
+        "booked_times": [
+            {
+                "booking_id": booking.id,
+                "start_time": booking.start_time,
+                "end_time": booking.end_time,
+                "status": booking.status,
+            }
+            for booking in bookings
+        ],
+    }
+

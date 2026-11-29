@@ -1,0 +1,300 @@
+
+from datetime import datetime, timedelta, timezone
+
+from app.models.user import User
+from app.core.security import hash_password, create_access_token
+
+
+def create_test_user(db, email="user@example.com", role="user"):
+    user = User(
+        full_name="Test User",
+        email=email,
+        hashed_password=hash_password("TestPass123!"),
+        role=role,
+        is_active=True,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def get_auth_headers(user):
+    token = create_access_token(user.id)
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_user_registration(client):
+    response = client.post(
+        "/auth/register",
+        json={
+            "full_name": "Test User",
+            "email": "newuser@example.com",
+            "password": "TestPass123!",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["email"] == "newuser@example.com"
+    assert response.json()["role"] == "user"
+
+
+def test_user_login(client, db):
+    create_test_user(db)
+
+    response = client.post(
+        "/auth/login",
+        data={
+            "username": "user@example.com",
+            "password": "TestPass123!",
+        },
+    )
+
+    assert response.status_code == 200
+    assert "access_token" in response.json()
+
+
+def test_user_cannot_create_room(client, db):
+    user = create_test_user(db)
+    headers = get_auth_headers(user)
+
+    response = client.post(
+        "/rooms/",
+        headers=headers,
+        json={
+            "name": "Test Room",
+            "room_number": "T101",
+            "room_type": "classroom",
+            "capacity": 50,
+            "location": "First Floor",
+        },
+    )
+
+    assert response.status_code == 403
+
+
+def test_admin_can_create_room(client, db):
+    admin = create_test_user(
+        db,
+        email="admin@example.com",
+        role="admin",
+    )
+    headers = get_auth_headers(admin)
+
+    response = client.post(
+        "/rooms/",
+        headers=headers,
+        json={
+            "name": "Admin Test Room",
+            "room_number": "A101",
+            "room_type": "classroom",
+            "capacity": 60,
+            "location": "Second Floor",
+        },
+    )
+
+    assert response.status_code == 201
+
+
+def test_booking_creation(client, db):
+    user = create_test_user(db)
+    headers = get_auth_headers(user)
+
+    room_response = client.post(
+        "/rooms/",
+        headers=get_auth_headers(
+            create_test_user(
+                db,
+                email="admin2@example.com",
+                role="admin",
+            )
+        ),
+        json={
+            "name": "Booking Test Room",
+            "room_number": "B101",
+            "room_type": "classroom",
+            "capacity": 50,
+            "location": "Third Floor",
+        },
+    )
+
+    room_id = room_response.json()["id"]
+
+    start = datetime.now(timezone.utc) + timedelta(days=2)
+    end = start + timedelta(hours=1)
+
+    response = client.post(
+        "/bookings/",
+        headers=headers,
+        json={
+            "room_id": room_id,
+            "start_time": start.isoformat(),
+            "end_time": end.isoformat(),
+            "purpose": "Automated booking test",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["status"] == "pending"
+
+
+def test_booking_conflict(client, db):
+    user = create_test_user(db)
+    headers = get_auth_headers(user)
+
+    admin = create_test_user(
+        db,
+        email="admin3@example.com",
+        role="admin",
+    )
+
+    room_response = client.post(
+        "/rooms/",
+        headers=get_auth_headers(admin),
+        json={
+            "name": "Conflict Test Room",
+            "room_number": "C101",
+            "room_type": "classroom",
+            "capacity": 40,
+            "location": "Fourth Floor",
+        },
+    )
+
+    room_id = room_response.json()["id"]
+
+    start = datetime.now(timezone.utc) + timedelta(days=3)
+    end = start + timedelta(hours=1)
+
+    first_booking = client.post(
+        "/bookings/",
+        headers=headers,
+        json={
+            "room_id": room_id,
+            "start_time": start.isoformat(),
+            "end_time": end.isoformat(),
+            "purpose": "First booking test",
+        },
+    )
+
+    second_booking = client.post(
+        "/bookings/",
+        headers=headers,
+        json={
+            "room_id": room_id,
+            "start_time": (start + timedelta(minutes=30)).isoformat(),
+            "end_time": (end + timedelta(minutes=30)).isoformat(),
+            "purpose": "Conflict booking test",
+        },
+    )
+
+    assert first_booking.status_code == 201
+    assert second_booking.status_code == 409
+
+
+def test_room_booked_times(client, db):
+    user = create_test_user(db)
+    headers = get_auth_headers(user)
+
+    admin = create_test_user(
+        db,
+        email="admin4@example.com",
+        role="admin",
+    )
+
+    room_response = client.post(
+        "/rooms/",
+        headers=get_auth_headers(admin),
+        json={
+            "name": "Schedule Test Room",
+            "room_number": "D101",
+            "room_type": "seminar",
+            "capacity": 80,
+            "location": "Fifth Floor",
+        },
+    )
+
+    room_id = room_response.json()["id"]
+
+    start = datetime.now(timezone.utc) + timedelta(days=4)
+    end = start + timedelta(hours=1)
+
+    client.post(
+        "/bookings/",
+        headers=headers,
+        json={
+            "room_id": room_id,
+            "start_time": start.isoformat(),
+            "end_time": end.isoformat(),
+            "purpose": "Schedule test booking",
+        },
+    )
+
+    response = client.get(f"/rooms/{room_id}/booked-times")
+
+    assert response.status_code == 200
+    assert len(response.json()["booked_times"]) == 1
+    assert response.json()["booked_times"][0]["status"] == "pending"
+
+
+def test_user_cannot_view_admin_bookings(client, db):
+    user = create_test_user(db)
+    headers = get_auth_headers(user)
+
+    response = client.get(
+        "/bookings/admin",
+        headers=headers,
+    )
+
+    assert response.status_code == 403
+
+
+def test_admin_can_approve_booking(client, db):
+    user = create_test_user(db)
+
+    admin = create_test_user(
+        db,
+        email="approval_admin@example.com",
+        role="admin",
+    )
+
+    room_response = client.post(
+        "/rooms/",
+        headers=get_auth_headers(admin),
+        json={
+            "name": "Approval Test Room",
+            "room_number": "E101",
+            "room_type": "classroom",
+            "capacity": 50,
+            "location": "Sixth Floor",
+        },
+    )
+
+    room_id = room_response.json()["id"]
+
+    start = datetime.now(timezone.utc) + timedelta(days=5)
+    end = start + timedelta(hours=1)
+
+    booking_response = client.post(
+        "/bookings/",
+        headers=get_auth_headers(user),
+        json={
+            "room_id": room_id,
+            "start_time": start.isoformat(),
+            "end_time": end.isoformat(),
+            "purpose": "Admin approval automated test",
+        },
+    )
+
+    booking_id = booking_response.json()["id"]
+
+    response = client.patch(
+        f"/bookings/{booking_id}/status",
+        headers=get_auth_headers(admin),
+        json={
+            "status": "approved",
+            "admin_note": "Approved in automated test",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "approved"
