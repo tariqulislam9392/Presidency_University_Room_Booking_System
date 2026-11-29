@@ -69,6 +69,41 @@ def get_my_bookings(
     ).order_by(Booking.created_at.desc()).all()
 
 
+# User cancels their own booking
+@router.patch(
+    "/{booking_id}/cancel",
+    response_model=BookingResponse,
+)
+def cancel_booking(
+    booking_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    booking = db.query(Booking).filter(
+        Booking.id == booking_id,
+        Booking.user_id == current_user.id,
+    ).first()
+
+    if booking is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Booking not found",
+        )
+
+    if booking.status not in ("pending", "approved"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Booking cannot be cancelled",
+        )
+
+    booking.status = "cancelled"
+
+    db.commit()
+    db.refresh(booking)
+
+    return booking
+
+
 # Admin sees all bookings
 @router.get("/admin", response_model=list[BookingResponse])
 def get_all_bookings(

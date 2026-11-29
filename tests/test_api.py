@@ -298,3 +298,50 @@ def test_admin_can_approve_booking(client, db):
 
     assert response.status_code == 200
     assert response.json()["status"] == "approved"
+
+def test_user_can_cancel_own_booking(client, db):
+    user = create_test_user(db)
+
+    admin = create_test_user(
+        db,
+        email="cancel_admin@example.com",
+        role="admin",
+    )
+
+    room_response = client.post(
+        "/rooms/",
+        headers=get_auth_headers(admin),
+        json={
+            "name": "Cancel Test Room",
+            "room_number": "F101",
+            "room_type": "classroom",
+            "capacity": 50,
+            "location": "Seventh Floor",
+        },
+    )
+
+    room_id = room_response.json()["id"]
+
+    start = datetime.now(timezone.utc) + timedelta(days=6)
+    end = start + timedelta(hours=1)
+
+    booking_response = client.post(
+        "/bookings/",
+        headers=get_auth_headers(user),
+        json={
+            "room_id": room_id,
+            "start_time": start.isoformat(),
+            "end_time": end.isoformat(),
+            "purpose": "Booking cancellation test",
+        },
+    )
+
+    booking_id = booking_response.json()["id"]
+
+    response = client.patch(
+        f"/bookings/{booking_id}/cancel",
+        headers=get_auth_headers(user),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "cancelled"
