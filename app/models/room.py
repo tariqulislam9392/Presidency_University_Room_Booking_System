@@ -47,6 +47,11 @@ class Room(Base):
         nullable=True,
     )
 
+    cover_image_url: Mapped[str | None] = mapped_column(
+        String(1000),
+        nullable=True,
+    )
+
     is_available: Mapped[bool] = mapped_column(
         Boolean,
         default=True,

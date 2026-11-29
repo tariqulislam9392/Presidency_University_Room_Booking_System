@@ -1,4 +1,3 @@
-
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -76,6 +75,7 @@ class RoomResponse(BaseModel):
     capacity: int
     location: str
     description: str | None
+    cover_image_url: str | None
     is_available: bool
 
     model_config = ConfigDict(from_attributes=True)

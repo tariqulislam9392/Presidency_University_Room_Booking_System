@@ -1,4 +1,3 @@
-
 from datetime import datetime, timezone
 
 from sqlalchemy import DateTime, String
@@ -30,6 +29,11 @@ class User(Base):
     hashed_password: Mapped[str] = mapped_column(
         String(255),
         nullable=False,
+    )
+
+    profile_image_url: Mapped[str | None] = mapped_column(
+        String(1000),
+        nullable=True,
     )
 
     role: Mapped[str] = mapped_column(

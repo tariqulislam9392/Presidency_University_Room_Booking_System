@@ -21,7 +21,7 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # Import all models
-from app.models import user, room, booking
+from app.models import user, room, room_image, booking
 
 # Metadata for autogenerate
 target_metadata = Base.metadata

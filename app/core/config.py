@@ -3,14 +3,19 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    APP_NAME: str = "Presidency University Room Booking"
+    APP_NAME: str = "Presidency University Room Booking System"
 
-    DATABASE_URL: str = "sqlite:///./room_booking.db"
+    # PostgreSQL Database (Supabase)
+    DATABASE_URL: str
 
+    # JWT Authentication
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
-
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+
+    # Supabase Storage
+    SUPABASE_URL: str
+    SUPABASE_SERVICE_ROLE_KEY: str
 
     model_config = SettingsConfigDict(
         env_file=".env",

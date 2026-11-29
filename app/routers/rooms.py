@@ -1,13 +1,15 @@
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from app.models.booking import Booking
 from app.core.dependencies import get_db, get_current_admin
 from app.models.room import Room
+from app.models.room_image import RoomImage
 from app.models.user import User
 from app.schemas.room import RoomCreate, RoomUpdate, RoomResponse
+from app.services.storage_service import upload_image, delete_image
 
 
 router = APIRouter(
@@ -152,3 +154,158 @@ def get_room_booked_times(
         ],
     }
 
+
+
+@router.post("/{room_id}/cover-image")
+async def upload_room_cover_image(
+    room_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    room = db.query(Room).filter(Room.id == room_id).first()
+
+    if room is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Room not found",
+        )
+
+    old_image_url = room.cover_image_url
+
+    new_image_url = await upload_image(
+        file=file,
+        bucket="room-images",
+        folder="covers",
+    )
+
+    room.cover_image_url = new_image_url
+
+    try:
+        db.commit()
+        db.refresh(room)
+    except Exception:
+        db.rollback()
+        await delete_image(new_image_url, "room-images")
+        raise
+
+    if old_image_url:
+        await delete_image(old_image_url, "room-images")
+
+    return {
+        "message": "Room cover image uploaded successfully",
+        "room_id": room.id,
+        "cover_image_url": room.cover_image_url,
+    }
+
+
+@router.get("/{room_id}/gallery")
+def get_room_gallery(
+    room_id: int,
+    db: Session = Depends(get_db),
+):
+    room = db.query(Room).filter(Room.id == room_id).first()
+
+    if room is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Room not found",
+        )
+
+    images = (
+        db.query(RoomImage)
+        .filter(RoomImage.room_id == room_id)
+        .order_by(RoomImage.id.desc())
+        .all()
+    )
+
+    return {
+        "room_id": room.id,
+        "images": [
+            {
+                "id": image.id,
+                "image_url": image.image_url,
+                "created_at": image.created_at,
+            }
+            for image in images
+        ],
+    }
+
+
+@router.post("/{room_id}/gallery", status_code=status.HTTP_201_CREATED)
+async def upload_room_gallery_image(
+    room_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    room = db.query(Room).filter(Room.id == room_id).first()
+
+    if room is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Room not found",
+        )
+
+    image_url = await upload_image(
+        file=file,
+        bucket="room-images",
+        folder="gallery",
+    )
+
+    new_image = RoomImage(
+        room_id=room_id,
+        image_url=image_url,
+    )
+
+    try:
+        db.add(new_image)
+        db.commit()
+        db.refresh(new_image)
+    except Exception:
+        db.rollback()
+        await delete_image(image_url, "room-images")
+        raise
+
+    return {
+        "message": "Gallery image uploaded successfully",
+        "image": {
+            "id": new_image.id,
+            "room_id": new_image.room_id,
+            "image_url": new_image.image_url,
+            "created_at": new_image.created_at,
+        },
+    }
+
+
+@router.delete("/{room_id}/gallery/{image_id}")
+async def delete_room_gallery_image(
+    room_id: int,
+    image_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    image = (
+        db.query(RoomImage)
+        .filter(
+            RoomImage.id == image_id,
+            RoomImage.room_id == room_id,
+        )
+        .first()
+    )
+
+    if image is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Gallery image not found",
+        )
+
+    await delete_image(image.image_url, "room-images")
+
+    db.delete(image)
+    db.commit()
+
+    return {
+        "message": "Gallery image deleted successfully",
+        "image_id": image_id,
+    }

@@ -13,7 +13,7 @@ from app.core.config import settings
 from app.database import Base, engine
 
 # Import models so SQLAlchemy can register their tables
-from app.models import user, room, booking
+from app.models import user, room, room_image, booking
 
 # Import API routers
 from app.routers import auth, rooms, bookings
