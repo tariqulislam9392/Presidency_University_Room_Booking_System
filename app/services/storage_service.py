@@ -17,6 +17,19 @@ ALLOWED_CONTENT_TYPES = {
 MAX_FILE_SIZE = 5 * 1024 * 1024
 
 
+def detect_image_type(data: bytes) -> str | None:
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+
+    return None
+
+
 def get_storage_timeout():
     return httpx.Timeout(
         connect=15.0,
@@ -52,6 +65,15 @@ async def upload_image(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Image size cannot exceed 5 MB.",
+        )
+
+    # Validate actual image file signature
+    real_type = detect_image_type(content)
+
+    if real_type is None or real_type != file.content_type:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid image file.",
         )
 
     # Generate unique filename
