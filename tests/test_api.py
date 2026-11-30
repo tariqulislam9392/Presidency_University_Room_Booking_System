@@ -1047,3 +1047,129 @@ def test_chatbot_rate_limits_requests(client, db, monkeypatch):
 
     assert all(response.status_code == 503 for response in responses[:10])
     assert responses[10].status_code == 429
+
+
+def test_admin_can_list_users_without_exposing_password_hash(client, db):
+    admin = create_test_user(
+        db,
+        email="users_admin@example.com",
+        role="admin",
+    )
+    user = create_test_user(db, email="listed_user@example.com")
+
+    response = client.get(
+        "/admin/users",
+        headers=get_auth_headers(admin),
+    )
+
+    assert response.status_code == 200
+    listed_user = next(
+        item for item in response.json() if item["id"] == user.id
+    )
+    assert listed_user["full_name"] == user.full_name
+    assert listed_user["email"] == user.email
+    assert listed_user["role"] == "user"
+    assert listed_user["created_at"]
+    assert "hashed_password" not in listed_user
+
+
+def test_non_admin_cannot_access_user_management(client, db):
+    user = create_test_user(db)
+
+    list_response = client.get(
+        "/admin/users",
+        headers=get_auth_headers(user),
+    )
+    delete_response = client.delete(
+        f"/admin/users/{user.id}",
+        headers=get_auth_headers(user),
+    )
+
+    assert list_response.status_code == 403
+    assert delete_response.status_code == 403
+    assert db.query(User).filter(User.id == user.id).first() is not None
+
+
+def test_admin_cannot_delete_self_or_another_admin(client, db):
+    admin = create_test_user(
+        db,
+        email="self_delete_admin@example.com",
+        role="admin",
+    )
+    other_admin = create_test_user(
+        db,
+        email="protected_admin@example.com",
+        role="admin",
+    )
+    headers = get_auth_headers(admin)
+
+    self_response = client.delete(
+        f"/admin/users/{admin.id}",
+        headers=headers,
+    )
+    other_admin_response = client.delete(
+        f"/admin/users/{other_admin.id}",
+        headers=headers,
+    )
+
+    assert self_response.status_code == 409
+    assert other_admin_response.status_code == 403
+    assert db.query(User).filter(User.id == admin.id).first() is not None
+    assert db.query(User).filter(User.id == other_admin.id).first() is not None
+
+
+def test_admin_can_delete_user_without_bookings(client, db):
+    admin = create_test_user(
+        db,
+        email="delete_user_admin@example.com",
+        role="admin",
+    )
+    user = create_test_user(db, email="delete_me@example.com")
+
+    response = client.delete(
+        f"/admin/users/{user.id}",
+        headers=get_auth_headers(admin),
+    )
+
+    assert response.status_code == 204
+    assert db.query(User).filter(User.id == user.id).first() is None
+
+
+def test_admin_cannot_delete_user_with_bookings(client, db):
+    admin = create_test_user(
+        db,
+        email="booking_user_admin@example.com",
+        role="admin",
+    )
+    user = create_test_user(db, email="booked_user@example.com")
+    room = Room(
+        name="User Management Booking Room",
+        room_number="UM101",
+        room_type="classroom",
+        capacity=30,
+        location="First Floor",
+    )
+    db.add(room)
+    db.commit()
+    db.refresh(room)
+    booking = Booking(
+        user_id=user.id,
+        room_id=room.id,
+        start_time=datetime.now(timezone.utc) + timedelta(days=1),
+        end_time=datetime.now(timezone.utc) + timedelta(days=1, hours=1),
+        purpose="Retain this booking",
+        status="pending",
+    )
+    db.add(booking)
+    db.commit()
+    db.refresh(booking)
+
+    response = client.delete(
+        f"/admin/users/{user.id}",
+        headers=get_auth_headers(admin),
+    )
+
+    assert response.status_code == 409
+    assert "No bookings were deleted" in response.json()["detail"]
+    assert db.query(User).filter(User.id == user.id).first() is not None
+    assert db.query(Booking).filter(Booking.id == booking.id).first() is not None

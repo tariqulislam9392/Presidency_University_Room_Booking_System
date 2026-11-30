@@ -16,7 +16,7 @@ from app.core.config import settings
 from app.models import user, room, room_image, booking
 
 # Import API routers
-from app.routers import auth, rooms, bookings, chatbot
+from app.routers import auth, rooms, bookings, chatbot, admin_users
 
 
 @asynccontextmanager
@@ -57,6 +57,7 @@ app.include_router(auth.router)
 app.include_router(rooms.router)
 app.include_router(bookings.router)
 app.include_router(chatbot.router)
+app.include_router(admin_users.router)
 
 
 @app.get("/")
