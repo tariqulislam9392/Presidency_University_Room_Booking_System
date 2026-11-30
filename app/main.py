@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
-from app.database import Base, engine
+
 
 # Import models so SQLAlchemy can register their tables
 from app.models import user, room, room_image, booking
@@ -21,9 +21,6 @@ from app.routers import auth, rooms, bookings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Create database tables
-    Base.metadata.create_all(bind=engine)
-
     yield
 
 
