@@ -1,12 +1,13 @@
 
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi import APIRouter, Depends, HTTPException, status, Request, UploadFile, File
 
 from app.core.limiter import limiter
-from app.core.dependencies import get_db
+from app.core.dependencies import get_db, get_current_user
 from app.core.security import hash_password, verify_password, create_access_token
 from app.models.user import User
+from app.services.storage_service import upload_image, delete_image
 from app.schemas.auth import UserCreate, UserResponse, Token
 
 
@@ -80,3 +81,80 @@ def login_user(
         "access_token": access_token,
         "token_type": "bearer",
     }
+
+@router.get("/me", response_model=UserResponse)
+def get_my_profile(
+    current_user: User = Depends(get_current_user),
+):
+    return current_user
+
+
+@router.post("/me/profile-image", response_model=UserResponse)
+async def upload_profile_image(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    folder = "admins" if current_user.role == "admin" else "users"
+
+    new_image_url = await upload_image(
+        file=file,
+        bucket="profile-images",
+        folder=folder,
+    )
+
+    old_image_url = current_user.profile_image_url
+
+    try:
+        current_user.profile_image_url = new_image_url
+        db.commit()
+        db.refresh(current_user)
+
+    except Exception as exc:
+        db.rollback()
+
+        print("PROFILE IMAGE ERROR:", repr(exc))
+
+        try:
+            await delete_image(new_image_url, "profile-images")
+        except Exception as cleanup_error:
+            print("IMAGE CLEANUP ERROR:", repr(cleanup_error))
+
+        raise HTTPException(
+            status_code=500,
+            detail="Could not update profile image",
+        )
+
+    if old_image_url:
+        await delete_image(old_image_url, "profile-images")
+
+    return current_user
+
+@router.delete("/me/profile-image", response_model=UserResponse)
+async def delete_profile_image(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not current_user.profile_image_url:
+        raise HTTPException(
+            status_code=404,
+            detail="No profile image found",
+        )
+
+    old_image_url = current_user.profile_image_url
+
+    current_user.profile_image_url = None
+
+    try:
+        db.commit()
+        db.refresh(current_user)
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="Could not remove profile image",
+        )
+
+    await delete_image(old_image_url, "profile-images")
+
+    return current_user
