@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 
 from app.models.user import User
+from app.models.room import Room
 from app.core.security import hash_password, create_access_token
 from app.core.limiter import limiter
 
@@ -577,3 +578,105 @@ def test_user_cannot_cancel_another_users_booking(client, db):
     )
 
     assert response.status_code == 404
+
+
+def test_admin_can_list_available_and_unavailable_rooms(client, db):
+    admin = create_test_user(
+        db,
+        email="room_list_admin@example.com",
+        role="admin",
+    )
+    available_room = Room(
+        name="Admin List Available Room",
+        room_number="ADM101",
+        room_type="classroom",
+        capacity=30,
+        location="First Floor",
+        is_available=True,
+    )
+    unavailable_room = Room(
+        name="Admin List Unavailable Room",
+        room_number="ADM102",
+        room_type="lab",
+        capacity=20,
+        location="Second Floor",
+        is_available=False,
+    )
+    db.add_all([available_room, unavailable_room])
+    db.commit()
+    db.refresh(available_room)
+    db.refresh(unavailable_room)
+
+    admin_response = client.get(
+        "/rooms/admin/all",
+        headers=get_auth_headers(admin),
+    )
+    public_response = client.get("/rooms/")
+
+    assert admin_response.status_code == 200
+    assert {
+        room["id"]: room["is_available"]
+        for room in admin_response.json()
+    } == {
+        available_room.id: True,
+        unavailable_room.id: False,
+    }
+    assert public_response.status_code == 200
+    assert [room["id"] for room in public_response.json()] == [
+        available_room.id,
+    ]
+
+
+def test_regular_user_cannot_list_all_rooms(client, db):
+    user = create_test_user(db)
+
+    response = client.get(
+        "/rooms/admin/all",
+        headers=get_auth_headers(user),
+    )
+
+    assert response.status_code == 403
+
+
+def test_admin_can_reactivate_unavailable_room(client, db):
+    admin = create_test_user(
+        db,
+        email="room_reactivation_admin@example.com",
+        role="admin",
+    )
+    unavailable_room = Room(
+        name="Room Reactivation Test",
+        room_number="REACT101",
+        room_type="seminar",
+        capacity=25,
+        location="Third Floor",
+        is_available=False,
+    )
+    db.add(unavailable_room)
+    db.commit()
+    db.refresh(unavailable_room)
+
+    admin_headers = get_auth_headers(admin)
+    all_rooms_response = client.get(
+        "/rooms/admin/all",
+        headers=admin_headers,
+    )
+    update_response = client.patch(
+        f"/rooms/{unavailable_room.id}",
+        headers=admin_headers,
+        json={"is_available": True},
+    )
+    public_rooms_response = client.get("/rooms/")
+
+    assert all_rooms_response.status_code == 200
+    assert any(
+        room["id"] == unavailable_room.id
+        and room["is_available"] is False
+        for room in all_rooms_response.json()
+    )
+    assert update_response.status_code == 200
+    assert update_response.json()["is_available"] is True
+    assert any(
+        room["id"] == unavailable_room.id
+        for room in public_rooms_response.json()
+    )

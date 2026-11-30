@@ -37,6 +37,14 @@ def get_rooms(
     return query.order_by(Room.id).all()
 
 
+@router.get("/admin/all", response_model=list[RoomResponse])
+def get_all_rooms_for_admin(
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    return db.query(Room).order_by(Room.id).all()
+
+
 @router.get("/{room_id}", response_model=RoomResponse)
 def get_room(
     room_id: int,
