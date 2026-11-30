@@ -5,6 +5,14 @@
 
 A secure web-based room booking system developed for Presidency University.
 
+Frontend repository: [Presidency University Room Booking System — Frontend](https://github.com/tariqulislam9392/Presidency-University-Room-Booking-System-Frontend)
+
+## Live Demo
+
+- Frontend: [Open the room booking application](https://presidency-university-room-booking.vercel.app/login)
+- Backend API documentation: [Open Swagger UI](https://presidency-university-room-booking-system.onrender.com/docs)
+- Demo credentials: **Not provided.** Use an account registered through the application or contact the project team for authorized access.
+
 ## Project Overview
 
 The system allows university users to browse available rooms, check booking schedules, and submit room booking requests. Administrators can manage rooms and approve or reject booking requests.
@@ -13,9 +21,9 @@ The system allows university users to browse available rooms, check booking sche
 
 - User and Admin authentication
 - Role-based access control
-- Secure password hashing
+- Secure password hashing with Argon2
 - JWT-based authentication
-- Login rate limiting
+- Rate limiting for login and chatbot requests
 - Room listing and filtering
 - Room cover images and image gallery
 - User profile and profile image management
@@ -23,9 +31,34 @@ The system allows university users to browse available rooms, check booking sche
 - Room booking and cancellation
 - Booking approval and rejection by Admin
 - Prevention of overlapping bookings
-- Authenticated AI guidance in English and Bangla through Google Gemini
+- Admin user listing and protected account deletion
+- Authenticated AI guidance in English and Bangla through the Google Gemini API
 - PostgreSQL database
 - Supabase Storage integration
+
+## Security Features
+
+- Passwords are hashed with Argon2; plaintext passwords are not stored.
+- JWT authentication and backend role checks protect user and Admin endpoints.
+- Request schemas validate passwords, profile fields, chatbot messages, and booking data.
+- The backend rejects overlapping pending or approved bookings.
+- User deletion is restricted to Admins, blocks self-deletion and other Admin deletion, and refuses accounts with booking records.
+- Login and chatbot endpoints use SlowAPI rate limits.
+- CORS allows only configured development and production frontend origins.
+- Uploads validate image type, file size, and file signature.
+- Environment files and common private-key files are excluded from Git. Secrets belong in backend environment configuration, never frontend variables.
+
+## Bonus Features
+
+- Room cover images and multi-image galleries.
+- Accessible, responsive user and Admin dashboards.
+- English and Bangla AI help for using the booking application. The assistant does not perform booking or account actions.
+- Admin tools for managing room availability, bookings, and eligible user accounts.
+
+## AI Tools Used
+
+- **GitHub Copilot** was used as a coding assistant during development; suggestions were reviewed and validated by the project team.
+- **Google Gemini API** powers the optional in-app chatbot. Live chatbot availability depends on the deployed API key, selected model, and provider quota; a successful live chatbot response has not been independently verified.
 
 
 ## Technology Stack
@@ -143,6 +176,12 @@ After starting the backend, open:
 
 Admin endpoints require Admin authentication.
 
+### Admin user management
+- GET /admin/users
+- DELETE /admin/users/{user_id}
+
+Other Admin accounts and accounts with booking records cannot be deleted.
+
 ### Chatbot
 - POST /chatbot/messages
 
@@ -155,30 +194,12 @@ Run the automated test suite:
 
 pytest -q
 
-## Database Information
-
-The project uses Supabase PostgreSQL.
-
-Current sample data:
-- 3 users (1 Admin and 2 normal users)
-- 10 rooms
-- 17 bookings
-
-## Security
-
-- Passwords are securely hashed using Argon2.
-- JWT access tokens are used for authentication.
-- Role-based authorization protects Admin endpoints.
-- Login attempts are rate-limited.
-- Booking conflicts are checked before creation and approval.
-- Environment secrets are excluded from Git.
-
 ## Project Status
 
-Backend development and automated testing completed.
-
-Frontend development and live deployment are planned as the next stages.
+The frontend and backend are deployed. Use the Live Demo links above. The chatbot requires valid Gemini configuration and available provider quota; its live availability is not guaranteed.
 
 ## Repository
 
-GitHub: https://github.com/tariqulislam9392/Presidency_University_Room_Booking_System
+Backend: https://github.com/tariqulislam9392/Presidency_University_Room_Booking_System
+
+Frontend: https://github.com/tariqulislam9392/Presidency-University-Room-Booking-System-Frontend

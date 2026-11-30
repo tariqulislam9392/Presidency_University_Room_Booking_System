@@ -9,3 +9,10 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 app.zip
+
+# Local secrets and private keys
+/secrets/
+*.pem
+*.key
+*.p12
+*.pfx
