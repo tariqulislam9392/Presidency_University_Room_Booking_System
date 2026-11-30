@@ -5,6 +5,7 @@ from app.models.user import User
 from app.core.security import hash_password, create_access_token
 from app.core.limiter import limiter
 
+from app.models.booking import Booking
 def create_test_user(db, email="user@example.com", role="user"):
     user = User(
         full_name="Test User",
@@ -393,3 +394,186 @@ def test_login_rate_limit(client, db):
     assert response.status_code == 429
 
     limiter.reset()
+
+
+def test_admin_cannot_approve_overlapping_booking(client, db):
+    user = create_test_user(db)
+
+    admin = create_test_user(
+        db,
+        email="overlap_admin@example.com",
+        role="admin",
+    )
+
+    room_response = client.post(
+        "/rooms/",
+        headers=get_auth_headers(admin),
+        json={
+            "name": "Overlap Test Room",
+            "room_number": "OVER101",
+            "room_type": "classroom",
+            "capacity": 40,
+            "location": "First Floor",
+        },
+    )
+
+    assert room_response.status_code == 201
+    room_id = room_response.json()["id"]
+
+    start = datetime.now(timezone.utc) + timedelta(days=7)
+    end = start + timedelta(hours=2)
+
+    # Create two overlapping pending bookings directly in test DB
+    first_booking = Booking(
+        user_id=user.id,
+        room_id=room_id,
+        start_time=start,
+        end_time=end,
+        purpose="First overlapping booking",
+        status="pending",
+    )
+
+    second_booking = Booking(
+        user_id=user.id,
+        room_id=room_id,
+        start_time=start + timedelta(minutes=30),
+        end_time=end + timedelta(minutes=30),
+        purpose="Second overlapping booking",
+        status="pending",
+    )
+
+    db.add_all([first_booking, second_booking])
+    db.commit()
+    db.refresh(second_booking)
+
+    response = client.patch(
+        f"/bookings/{second_booking.id}/status",
+        headers=get_auth_headers(admin),
+        json={
+            "status": "approved",
+            "admin_note": "Approval conflict test",
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Room is already booked for this time"
+
+
+def test_admin_can_reject_booking(client, db):
+    user = create_test_user(db)
+
+    admin = create_test_user(
+        db,
+        email="reject_admin@example.com",
+        role="admin",
+    )
+
+    room_response = client.post(
+        "/rooms/",
+        headers=get_auth_headers(admin),
+        json={
+            "name": "Rejection Test Room",
+            "room_number": "REJ101",
+            "room_type": "classroom",
+            "capacity": 40,
+            "location": "Second Floor",
+        },
+    )
+
+    room_id = room_response.json()["id"]
+
+    start = datetime.now(timezone.utc) + timedelta(days=8)
+
+    booking_response = client.post(
+        "/bookings/",
+        headers=get_auth_headers(user),
+        json={
+            "room_id": room_id,
+            "start_time": start.isoformat(),
+            "end_time": (start + timedelta(hours=1)).isoformat(),
+            "purpose": "Booking rejection test",
+        },
+    )
+
+    booking_id = booking_response.json()["id"]
+
+    response = client.patch(
+        f"/bookings/{booking_id}/status",
+        headers=get_auth_headers(admin),
+        json={
+            "status": "rejected",
+            "admin_note": "Rejected in automated test",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "rejected"
+
+
+def test_user_cannot_update_booking_status(client, db):
+    user = create_test_user(db)
+
+    response = client.patch(
+        "/bookings/1/status",
+        headers=get_auth_headers(user),
+        json={
+            "status": "approved",
+            "admin_note": "Unauthorized approval",
+        },
+    )
+
+    assert response.status_code == 403
+
+
+def test_user_cannot_cancel_another_users_booking(client, db):
+    booking_owner = create_test_user(
+        db,
+        email="booking_owner@example.com",
+    )
+
+    another_user = create_test_user(
+        db,
+        email="another_user@example.com",
+    )
+
+    admin = create_test_user(
+        db,
+        email="ownership_admin@example.com",
+        role="admin",
+    )
+
+    room_response = client.post(
+        "/rooms/",
+        headers=get_auth_headers(admin),
+        json={
+            "name": "Ownership Test Room",
+            "room_number": "OWN101",
+            "room_type": "classroom",
+            "capacity": 40,
+            "location": "Third Floor",
+        },
+    )
+
+    room_id = room_response.json()["id"]
+
+    start = datetime.now(timezone.utc) + timedelta(days=9)
+
+    booking_response = client.post(
+        "/bookings/",
+        headers=get_auth_headers(booking_owner),
+        json={
+            "room_id": room_id,
+            "start_time": start.isoformat(),
+            "end_time": (start + timedelta(hours=1)).isoformat(),
+            "purpose": "Booking ownership test",
+        },
+    )
+
+    booking_id = booking_response.json()["id"]
+
+    response = client.patch(
+        f"/bookings/{booking_id}/cancel",
+        headers=get_auth_headers(another_user),
+    )
+
+    assert response.status_code == 404

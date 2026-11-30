@@ -142,6 +142,22 @@ def update_booking_status(
             detail="Only pending bookings can be updated",
         )
 
+    # Check conflicts before approving
+    if status_data.status == "approved":
+        conflicting_booking = db.query(Booking).filter(
+            Booking.room_id == booking.room_id,
+            Booking.id != booking.id,
+            Booking.status.in_(["pending", "approved"]),
+            Booking.start_time < booking.end_time,
+            Booking.end_time > booking.start_time,
+        ).first()
+
+        if conflicting_booking:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Room is already booked for this time",
+            )
+
     booking.status = status_data.status
     booking.admin_note = status_data.admin_note
 
