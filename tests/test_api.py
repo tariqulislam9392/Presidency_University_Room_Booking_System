@@ -7,6 +7,30 @@ from app.core.security import hash_password, create_access_token
 from app.core.limiter import limiter
 
 from app.models.booking import Booking
+
+
+def test_cors_preflight_allows_configured_frontend_origins(client):
+    allowed_origins = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "https://presidency-university-room-booking.vercel.app",
+    ]
+
+    for origin in allowed_origins:
+        response = client.options(
+            "/auth/register",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+
+        assert response.status_code == 200
+        assert response.headers["access-control-allow-origin"] == origin
+        assert response.headers["access-control-allow-credentials"] == "true"
+
+
 def create_test_user(db, email="user@example.com", role="user"):
     user = User(
         full_name="Test User",
