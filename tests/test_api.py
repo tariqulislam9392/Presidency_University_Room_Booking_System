@@ -1,12 +1,90 @@
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+from google.genai import errors
+import pytest
+from pydantic import ValidationError
 
 from app.models.user import User
 from app.models.room import Room
+from app.core.config import Settings
 from app.core.security import hash_password, create_access_token
 from app.core.limiter import limiter
-
 from app.models.booking import Booking
+from app.schemas.chatbot import ChatRequest
+
+
+def test_chatbot_settings_leave_gemini_key_optional():
+    settings = Settings(
+        _env_file=None,
+        DATABASE_URL="sqlite://",
+        SECRET_KEY="test-secret",
+        SUPABASE_URL="https://example.test",
+        SUPABASE_SERVICE_ROLE_KEY="test-service-key",
+    )
+
+    assert settings.GEMINI_API_KEY is None
+    assert settings.GEMINI_MODEL == "gemini-3.5-flash-lite"
+
+
+def test_gemini_settings_can_be_configured_from_environment(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "environment-test-key")
+    monkeypatch.setenv("GEMINI_MODEL", "environment-test-model")
+    settings = Settings(
+        _env_file=None,
+        DATABASE_URL="sqlite://",
+        SECRET_KEY="test-secret",
+        SUPABASE_URL="https://example.test",
+        SUPABASE_SERVICE_ROLE_KEY="test-service-key",
+    )
+
+    assert settings.GEMINI_API_KEY == "environment-test-key"
+    assert settings.GEMINI_MODEL == "environment-test-model"
+
+
+def test_chat_request_accepts_maximum_valid_message_and_history():
+    request = ChatRequest(
+        message="x" * 1000,
+        history=[
+            {"role": "user", "content": " question "},
+            {"role": "assistant", "content": " answer "},
+        ]
+        * 4,
+    )
+
+    assert len(request.message) == 1000
+    assert len(request.history) == 8
+    assert request.history[0].content == "question"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"message": " "},
+        {"message": "x" * 1001},
+        {"message": "valid", "history": [{"role": "system", "content": "no"}]},
+        {
+            "message": "valid",
+            "history": [{"role": "user", "content": "x" * 1001}],
+        },
+        {
+            "message": "valid",
+            "history": [{"role": "assistant", "content": " \t "}],
+        },
+        {
+            "message": "valid",
+            "history": [
+                {"role": "user", "content": "question"},
+                {"role": "assistant", "content": "answer"},
+            ]
+            * 5,
+        },
+    ],
+)
+def test_chat_request_rejects_invalid_message_or_history(payload):
+    with pytest.raises(ValidationError):
+        ChatRequest.model_validate(payload)
 
 
 def test_cors_preflight_allows_configured_frontend_origins(client):
@@ -704,3 +782,268 @@ def test_admin_can_reactivate_unavailable_room(client, db):
         room["id"] == unavailable_room.id
         for room in public_rooms_response.json()
     )
+
+
+def test_chatbot_requires_authentication(client):
+    response = client.post(
+        "/chatbot/messages",
+        json={"message": "How do I book a room?"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_chatbot_rejects_empty_or_oversized_messages(client, db):
+    user = create_test_user(db)
+    headers = get_auth_headers(user)
+
+    empty_response = client.post(
+        "/chatbot/messages",
+        headers=headers,
+        json={"message": "   "},
+    )
+    oversized_response = client.post(
+        "/chatbot/messages",
+        headers=headers,
+        json={"message": "a" * 1001},
+    )
+
+    assert empty_response.status_code == 422
+    assert oversized_response.status_code == 422
+
+
+def test_chatbot_reports_missing_gemini_configuration(client, db, monkeypatch):
+    user = create_test_user(db)
+    monkeypatch.setattr(
+        "app.routers.chatbot.settings.GEMINI_API_KEY",
+        None,
+    )
+    monkeypatch.setattr(
+        "app.routers.chatbot.settings.GEMINI_MODEL",
+        "unit-test-model",
+    )
+
+    response = client.post(
+        "/chatbot/messages",
+        headers=get_auth_headers(user),
+        json={"message": "How do I check a booking status?"},
+    )
+
+    assert response.status_code == 503
+    assert "not configured" in response.json()["detail"]
+
+
+def test_chatbot_reports_missing_gemini_model(client, db, monkeypatch):
+    user = create_test_user(db)
+    monkeypatch.setattr(
+        "app.routers.chatbot.settings.GEMINI_API_KEY",
+        "unit-test-placeholder",
+    )
+    monkeypatch.setattr(
+        "app.routers.chatbot.settings.GEMINI_MODEL",
+        None,
+    )
+
+    response = client.post(
+        "/chatbot/messages",
+        headers=get_auth_headers(user),
+        json={"message": "How do I check a booking?"},
+    )
+
+    assert response.status_code == 503
+    assert "GEMINI_MODEL" in response.json()["detail"]
+
+
+def test_chatbot_uses_gemini_generate_content_without_app_mutations(
+    client,
+    db,
+    monkeypatch,
+):
+    user = create_test_user(db)
+    monkeypatch.setattr(
+        "app.routers.chatbot.settings.GEMINI_API_KEY",
+        "unit-test-gemini-placeholder",
+    )
+    monkeypatch.setattr(
+        "app.routers.chatbot.settings.GEMINI_MODEL",
+        "unit-test-gemini-model",
+    )
+    captured_request = {}
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            captured_request.update(kwargs)
+            return SimpleNamespace(
+                text="I can explain the steps, but cannot submit it.",
+            )
+
+    class FakeGeminiClient:
+        def __init__(self, *, api_key, http_options):
+            assert api_key == "unit-test-gemini-placeholder"
+            assert http_options.timeout == 20_000
+            self.models = FakeModels()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    monkeypatch.setattr("app.routers.chatbot.genai.Client", FakeGeminiClient)
+
+    response = client.post(
+        "/chatbot/messages",
+        headers=get_auth_headers(user),
+        json={
+            "message": "Can you book a room for me?",
+            "history": [
+                {"role": "user", "content": "I need a room"},
+                {"role": "assistant", "content": "I can explain how to request one."},
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["reply"] == (
+        "I can explain the steps, but cannot submit it."
+    )
+    assert captured_request["model"] == "unit-test-gemini-model"
+    assert [item.role for item in captured_request["contents"]] == [
+        "user",
+        "model",
+        "user",
+    ]
+    assert [item.parts[0].text for item in captured_request["contents"]] == [
+        "I need a room",
+        "I can explain how to request one.",
+        "Can you book a room for me?",
+    ]
+    assert "cannot" in captured_request["config"].system_instruction.lower()
+    assert captured_request["config"].max_output_tokens == 500
+
+
+def test_chatbot_returns_service_error_on_gemini_failure_without_leaking_details(
+    client,
+    db,
+    monkeypatch,
+    caplog,
+):
+    user = create_test_user(db)
+    monkeypatch.setattr(
+        "app.routers.chatbot.settings.GEMINI_API_KEY",
+        "unit-test-gemini-placeholder",
+    )
+    monkeypatch.setattr(
+        "app.routers.chatbot.settings.GEMINI_MODEL",
+        "unit-test-gemini-model",
+    )
+
+    class FailedModels:
+        def generate_content(self, **_kwargs):
+            raise errors.APIError(
+                404,
+                {
+                    "error": {
+                        "message": (
+                            "Model not found; key=unit-test-gemini-placeholder"
+                        ),
+                        "type": "invalid_request_error",
+                        "code": "model_not_found",
+                    },
+                    "debug": "must-not-be-logged",
+                    "headers": {"authorization": "must-not-be-logged"},
+                },
+            )
+
+    class FailedGeminiClient:
+        def __init__(self, **_kwargs):
+            self.models = FailedModels()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    monkeypatch.setattr("app.routers.chatbot.genai.Client", FailedGeminiClient)
+
+    response = client.post(
+        "/chatbot/messages",
+        headers=get_auth_headers(user),
+        json={"message": "What does pending mean?"},
+    )
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == (
+        "The AI assistant is temporarily unavailable. Please try again."
+    )
+    assert "HTTP 404" in caplog.text
+    assert "must-not-be-logged" not in caplog.text
+    assert "Model not found; key=[REDACTED]" in caplog.text
+    assert "unit-test-gemini-placeholder" not in caplog.text
+    assert "unit-test-gemini-placeholder" not in response.text
+
+
+def test_chatbot_logs_empty_gemini_response(client, db, monkeypatch, caplog):
+    user = create_test_user(db)
+    monkeypatch.setattr(
+        "app.routers.chatbot.settings.GEMINI_API_KEY",
+        "unit-test-gemini-placeholder",
+    )
+    monkeypatch.setattr(
+        "app.routers.chatbot.settings.GEMINI_MODEL",
+        "unit-test-gemini-model",
+    )
+
+    class EmptyModels:
+        def generate_content(self, **_kwargs):
+            return SimpleNamespace(text=None)
+
+    class EmptyGeminiClient:
+        def __init__(self, **_kwargs):
+            self.models = EmptyModels()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    monkeypatch.setattr("app.routers.chatbot.genai.Client", EmptyGeminiClient)
+
+    response = client.post(
+        "/chatbot/messages",
+        headers=get_auth_headers(user),
+        json={"message": "How do I book a room?"},
+    )
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == (
+        "The AI assistant returned an empty response. Please try again."
+    )
+    assert "Gemini chatbot returned an empty response" in caplog.text
+
+
+def test_chatbot_rate_limits_requests(client, db, monkeypatch):
+    user = create_test_user(db)
+    headers = get_auth_headers(user)
+    monkeypatch.setattr(
+        "app.routers.chatbot.settings.GEMINI_API_KEY",
+        None,
+    )
+    limiter.reset()
+
+    try:
+        responses = [
+            client.post(
+                "/chatbot/messages",
+                headers=headers,
+                json={"message": "How do I cancel a booking?"},
+            )
+            for _ in range(11)
+        ]
+    finally:
+        limiter.reset()
+
+    assert all(response.status_code == 503 for response in responses[:10])
+    assert responses[10].status_code == 429

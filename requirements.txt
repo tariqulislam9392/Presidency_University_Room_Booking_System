@@ -23,6 +23,7 @@ limits==5.8.0
 Mako==1.4.3
 MarkupSafe==3.0.4
 opentelemetry-api==1.45.2
+google-genai==3.6.1
 packaging==26.4
 pluggy==1.7.0
 psycopg==3.3.9

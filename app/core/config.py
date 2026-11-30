@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     SUPABASE_URL: str
     SUPABASE_SERVICE_ROLE_KEY: str
 
+    # Gemini chatbot
+    GEMINI_API_KEY: str | None = None
+    GEMINI_MODEL: str | None = "gemini-3.5-flash-lite"
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

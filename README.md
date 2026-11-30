@@ -20,6 +20,7 @@ The system allows university users to browse available rooms, check booking sche
 - Room booking and cancellation
 - Booking approval and rejection by Admin
 - Prevention of overlapping bookings
+- Authenticated AI guidance in English and Bangla through Google Gemini
 - PostgreSQL database
 - Supabase Storage integration
 
@@ -36,13 +37,12 @@ The system allows university users to browse available rooms, check booking sche
 - JWT Authentication
 - Argon2 Password Hashing
 - SlowAPI Rate Limiting
+- Official Google Gen AI Python SDK
 - Pytest
 
 ## Testing
 
-The backend has 16 automated tests.
-
-All 16 tests passed successfully.
+Run the automated backend suite with `pytest -q tests`.
 
 
 ## Installation and Setup
@@ -76,6 +76,23 @@ Create a .env file using .env.example as a reference.
 Add your PostgreSQL database URL, JWT secret, and Supabase credentials.
 
 Never commit your actual .env file.
+
+### AI assistant setup
+
+The chat widget calls the authenticated backend endpoint
+`POST /chatbot/messages`. The backend uses the official `google-genai` SDK and
+Gemini `models.generate_content` API. Set `GEMINI_API_KEY` in the Backend
+`.env` file and optionally set `GEMINI_MODEL` to a model available to your
+Google AI account. The default model is `gemini-3.5-flash-lite`, which has
+Free Tier pricing. Actual quotas depend on your Google AI project.
+
+Keep the Gemini API key in the Backend `.env` file only. Never add it to
+frontend environment variables, source code, logs, or client requests. If the
+key or model is missing, the endpoint returns a 503 configuration error; if
+the Gemini service is unavailable, the widget shows a retry message. Requests
+require a valid user or admin JWT and are limited to 10 per minute per client
+IP. The assistant explains workflows but cannot modify bookings, rooms, or
+profiles.
 
 ### 7. Run Database Migrations
 
@@ -122,6 +139,11 @@ After starting the backend, open:
 - PATCH /bookings/{booking_id}/status
 
 Admin endpoints require Admin authentication.
+
+### Chatbot
+- POST /chatbot/messages
+
+Requires a valid user or admin JWT.
 
 
 ## Running Tests
